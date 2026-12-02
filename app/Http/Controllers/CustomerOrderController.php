@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\OpenBill;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\RestaurantTable;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\Setting;
 use App\Models\User;
 use App\Services\MidtransService;
 use Exception;
@@ -68,6 +70,15 @@ class CustomerOrderController extends Controller
         $midtransClientKey = config('services.midtrans.client_key');
         $midtransSnapUrl = config('services.midtrans.snap_url');
 
+        $qrisImage = Setting::getQrisImageUrl();
+        $qrisName = Setting::get('payment_qris_name', 'BY COFFEE QRIS');
+        $qrisNotes = Setting::get('payment_qris_notes');
+
+        $bankName = Setting::get('payment_bank_name', 'BCA');
+        $bankAccountNumber = Setting::get('payment_bank_account_number', '');
+        $bankAccountHolder = Setting::get('payment_bank_account_holder', '');
+        $bankNotes = Setting::get('payment_bank_notes');
+
         return view('customer.order', compact(
             'table',
             'categories',
@@ -75,7 +86,14 @@ class CustomerOrderController extends Controller
             'requestedOpenBill',
             'recentOrders',
             'midtransClientKey',
-            'midtransSnapUrl'
+            'midtransSnapUrl',
+            'qrisImage',
+            'qrisName',
+            'qrisNotes',
+            'bankName',
+            'bankAccountNumber',
+            'bankAccountHolder',
+            'bankNotes'
         ));
     }
 
@@ -149,22 +167,45 @@ class CustomerOrderController extends Controller
     {
         $tableNumber = strtoupper(trim($table_number));
 
+        // Cek apakah meja memiliki Open Bill yang aktif
+        $activeOpenBill = OpenBill::where('table_number', $tableNumber)
+            ->where('status', 'open')
+            ->latest()
+            ->first();
+
+        $paymentChoiceInput = $request->input('payment_choice');
+        $requiresProof = in_array($paymentChoiceInput, ['qris', 'transfer'], true) && ! $activeOpenBill;
+
+        // Pesanan QRIS / Transfer Bank tanpa Open Bill wajib mengunggah bukti pembayaran
+        $proofRule = $requiresProof
+            ? ['required', 'image', 'mimes:jpeg,png,jpg,webp,svg', 'max:5120']
+            : ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,svg', 'max:5120'];
+
         $validated = $request->validate([
             'customer_name' => ['nullable', 'string', 'max:100'],
             'customer_phone' => ['nullable', 'string', 'max:25'],
             'notes' => ['nullable', 'string', 'max:500'],
-            'payment_choice' => ['nullable', 'string', 'in:midtrans,cash,open_bill'],
+            'payment_choice' => ['nullable', 'string', 'in:qris,transfer,midtrans,cash,open_bill'],
+            'payment_proof' => $proofRule,
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer', 'exists:products,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],
         ], [
+            'payment_proof.required' => 'Silakan unggah foto / bukti pembayaran QRIS Anda.',
+            'payment_proof.image' => 'File bukti pembayaran harus berupa gambar yang valid (PNG, JPG, JPEG, WEBP).',
+            'payment_proof.max' => 'Ukuran file bukti pembayaran maksimal 5 MB.',
             'items.required' => 'Keranjang pesanan masih kosong. Silakan pilih menu makanan atau minuman.',
             'items.min' => 'Pilih minimal satu menu untuk membuat pesanan.',
         ]);
 
+        $proofPath = null;
+        if ($request->hasFile('payment_proof')) {
+            $proofPath = $request->file('payment_proof')->store('payment_proofs', 'public');
+        }
+
         try {
-            $sale = DB::transaction(function () use ($validated, $tableNumber) {
+            $sale = DB::transaction(function () use ($validated, $tableNumber, $proofPath) {
                 $itemIds = array_column($validated['items'], 'id');
 
                 $products = Product::whereIn('id', $itemIds)->lockForUpdate()->get()->keyBy('id');
@@ -215,7 +256,7 @@ class CustomerOrderController extends Controller
                     $openBillId = $activeOpenBill->id;
                     $paymentChoice = 'open_bill';
                 } else {
-                    $paymentChoice = $validated['payment_choice'] ?? 'cash';
+                    $paymentChoice = $validated['payment_choice'] ?? 'qris';
                 }
 
                 // Format nomor pesanan rapi: ORD001, ORD002, dst
@@ -240,6 +281,7 @@ class CustomerOrderController extends Controller
                     'status' => 'pending',
                     'order_status' => 'pending', // Menunggu diproses dapur
                     'payment_status' => 'unpaid', // Belum Dibayar
+                    'payment_proof' => $proofPath,
                     'open_bill_id' => $openBillId,
                     'notes' => $validated['notes'] ?? null,
                 ]);
@@ -261,7 +303,20 @@ class CustomerOrderController extends Controller
                     ]);
                 }
 
-                // 3. Jika terhubung ke Open Bill, update akumulasi total tagihan meja
+                // 3. Jika non-open-bill dan metode QRIS atau Transfer Bank, buat pencatatan pembayaran awal dengan bukti
+                if (! $openBillId && in_array($paymentChoice, ['qris', 'transfer'], true)) {
+                    Payment::create([
+                        'sale_id' => $sale->id,
+                        'payment_number' => 'PAY-'.$orderNumber,
+                        'amount_paid' => $subtotal,
+                        'method' => $paymentChoice,
+                        'status' => 'pending',
+                        'payment_proof' => $proofPath,
+                        'payment_date' => now(),
+                    ]);
+                }
+
+                // 4. Jika terhubung ke Open Bill, update akumulasi total tagihan meja
                 if ($sale->open_bill_id && $activeOpenBill) {
                     $activeOpenBill->recalculateTotal();
                 }
@@ -272,7 +327,7 @@ class CustomerOrderController extends Controller
                 return $sale;
             });
 
-            // 4. Jika pesanan terhubung ke Open Bill aktif
+            // 5. Jika pesanan terhubung ke Open Bill aktif
             if ($sale->open_bill_id) {
                 if ($request->expectsJson()) {
                     return response()->json([
@@ -289,17 +344,21 @@ class CustomerOrderController extends Controller
                     ->with('success', "Pesanan Anda ({$sale->transaction_number}) berhasil dikirim ke Dapur dan ditambahkan ke Nota Meja!");
             }
 
-            // 5. Jika non-open-bill dan memilih Midtrans, buat Snap Token
+            // 6. Jika non-open-bill dan memilih Midtrans, buat Snap Token
             $snapToken = null;
-            $paymentChoice = $validated['payment_choice'] ?? 'cash';
+            $paymentChoice = $validated['payment_choice'] ?? 'qris';
             if ($paymentChoice === 'midtrans') {
                 $snapToken = $midtransService->createSnapToken($sale);
             }
 
+            $successMsg = ($proofPath)
+                ? 'Pesanan dan bukti pembayaran Anda berhasil dikirim! Menunggu konfirmasi kasir.'
+                : 'Pesanan Anda berhasil dikirim ke Dapur!';
+
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => true,
-                    'message' => 'Pesanan berhasil dikirim ke dapur dan kasir.',
+                    'message' => $successMsg,
                     'order_number' => $sale->transaction_number,
                     'payment_choice' => $paymentChoice,
                     'snap_token' => $snapToken,
@@ -308,7 +367,7 @@ class CustomerOrderController extends Controller
             }
 
             return redirect()->route('order.status', [$tableNumber, $sale->id])
-                ->with('success', 'Pesanan Anda berhasil dikirim ke Dapur!');
+                ->with('success', $successMsg);
         } catch (Exception $e) {
             if ($request->expectsJson()) {
                 return response()->json([
@@ -385,16 +444,22 @@ class CustomerOrderController extends Controller
 
         $sale->load(['items.product', 'openBill', 'payment']);
 
-        // Jika pesanan belum lunas dan belum memiliki snap token, generate token
-        if ($sale->isUnpaid() && empty($sale->snap_token) && ! $sale->open_bill_id) {
-            $midtransService->createSnapToken($sale);
-            $sale->refresh();
-        }
+        $qrisImage = Setting::getQrisImageUrl();
+        $qrisName = Setting::get('payment_qris_name', 'BY COFFEE QRIS');
+        $qrisNotes = Setting::get('payment_qris_notes');
 
         $midtransClientKey = config('services.midtrans.client_key');
         $midtransSnapUrl = config('services.midtrans.snap_url');
 
-        return view('customer.status', compact('tableNumber', 'sale', 'midtransClientKey', 'midtransSnapUrl'));
+        return view('customer.status', compact(
+            'tableNumber',
+            'sale',
+            'qrisImage',
+            'qrisName',
+            'qrisNotes',
+            'midtransClientKey',
+            'midtransSnapUrl'
+        ));
     }
 
     /**

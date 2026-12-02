@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\RestaurantTable;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -106,14 +107,9 @@ class RestaurantOrderTest extends TestCase
      */
     public function test_customer_can_self_order_successfully(): void
     {
-        Storage::fake('public');
-        $proof = UploadedFile::fake()->image('bukti_bayar.jpg');
-
         $response = $this->post(route('order.checkout', 'M001'), [
             'customer_name' => 'Dimas',
             'notes' => 'Tolong pedas sedikit',
-            'payment_choice' => 'qris',
-            'payment_proof' => $proof,
             'items' => [
                 [
                     'id' => $this->food->id,
@@ -133,8 +129,6 @@ class RestaurantOrderTest extends TestCase
         $this->assertEquals(55000, (float) $sale->total_amount); // 2 * 25000 + 1 * 5000
         $this->assertEquals('pending', $sale->order_status);
         $this->assertEquals('unpaid', $sale->payment_status);
-        $this->assertNotNull($sale->payment_proof);
-        $this->assertTrue($sale->hasPaymentProof());
         $this->assertEquals($this->cashier->id, $sale->user_id); // Dicatat pada kasir yang sedang aktif login
 
         $response->assertRedirect(route('order.status', ['M001', $sale->id]));
@@ -452,34 +446,29 @@ class RestaurantOrderTest extends TestCase
     }
 
     /**
-     * 13. Pelanggan memilih metode Transfer Bank dan mengunggah bukti bayar, kasir mengonfirmasi.
+     * 13. Pelanggan memilih metode Bayar Tunai di Kasir.
      */
-    public function test_customer_can_choose_bank_transfer_payment_and_pay_with_proof(): void
+    public function test_customer_can_choose_cash_payment_and_pay_at_cashier(): void
     {
-        Storage::fake('public');
-        $proof = UploadedFile::fake()->image('transfer_proof.jpg');
-
         $response = $this->post(route('order.checkout', 'M001'), [
-            'customer_name' => 'Budi Transfer',
-            'payment_choice' => 'transfer',
-            'payment_proof' => $proof,
+            'customer_name' => 'Budi Tunai',
+            'payment_choice' => 'cash',
             'items' => [
                 ['id' => $this->food->id, 'quantity' => 1],
             ],
         ]);
 
-        $sale = Sale::where('customer_name', 'Budi Transfer')->first();
+        $sale = Sale::where('customer_name', 'Budi Tunai')->first();
         $this->assertNotNull($sale);
         $this->assertEquals('unpaid', $sale->payment_status);
         $this->assertNull($sale->open_bill_id);
-        $this->assertNotNull($sale->payment_proof);
 
         $response->assertRedirect(route('order.status', ['M001', $sale->id]));
 
-        // Kasir mengonfirmasi pembayaran transfer
+        // Kasir mengonfirmasi pembayaran tunai
         $this->actingAs($this->cashier);
         $confirmResponse = $this->post(route('cashier.orders.confirm_payment', $sale->id), [
-            'payment_method' => 'transfer',
+            'payment_method' => 'cash',
             'amount_tendered' => 25000,
         ]);
         $confirmResponse->assertRedirect();
@@ -487,85 +476,43 @@ class RestaurantOrderTest extends TestCase
         $sale->refresh();
         $this->assertEquals('paid', $sale->payment_status);
         $this->assertEquals('completed', $sale->status);
-        $this->assertNotNull($sale->payment_proof);
-
-        $payment = Payment::where('sale_id', $sale->id)->first();
-        $this->assertNotNull($payment);
-        $this->assertEquals('transfer', $payment->method);
-        $this->assertNotNull($payment->payment_proof);
     }
 
     /**
-     * 14. Pesanan meja WAJIB menyertakan bukti pembayaran dan baru masuk ke dapur setelah kasir konfirmasi.
+     * 14. Pelanggan memilih metode Payment Gateway Midtrans dan pembayaran berhasil dikonfirmasi.
      */
-    public function test_table_order_requires_proof_and_reaches_kitchen_only_after_cashier_confirms(): void
+    public function test_customer_can_pay_via_midtrans_gateway_and_auto_confirm_payment(): void
     {
-        Storage::fake('public');
-
-        // 1. Validasi: Pelanggan tidak mengunggah bukti pembayaran -> GAGAL
-        $failResponse = $this->post(route('order.checkout', 'M001'), [
-            'customer_name' => 'Siti Tanpa Bukti',
-            'payment_choice' => 'qris',
-            'items' => [
-                ['id' => $this->food->id, 'quantity' => 2],
-            ],
-        ]);
-        $failResponse->assertSessionHasErrors('payment_proof');
-
-        // 2. Pelanggan memesan dengan QRIS + mengunggah bukti pembayaran -> BERHASIL
-        $proof = UploadedFile::fake()->image('bukti_qris.png');
-        $successResponse = $this->post(route('order.checkout', 'M001'), [
-            'customer_name' => 'Siti QRIS',
-            'payment_choice' => 'qris',
-            'payment_proof' => $proof,
+        $response = $this->postJson(route('order.checkout', 'M001'), [
+            'customer_name' => 'Siti Online',
+            'payment_choice' => 'midtrans',
             'items' => [
                 ['id' => $this->food->id, 'quantity' => 2],
             ],
         ]);
 
-        $sale = Sale::where('customer_name', 'Siti QRIS')->first();
+        $response->assertOk();
+        $response->assertJsonStructure(['success', 'redirect_url']);
+
+        $sale = Sale::where('customer_name', 'Siti Online')->first();
         $this->assertNotNull($sale);
-        $this->assertEquals('unpaid', $sale->payment_status);
-        $this->assertNotNull($sale->payment_proof);
 
-        // 3. Verifikasi Dapur: Pesanan BELUM masuk dapur karena belum dikonfirmasi kasir
-        session()->forget('success');
-        $this->actingAs($this->kitchen);
-        $kitchenResponseBefore = $this->get(route('kitchen.index'));
-        $kitchenResponseBefore->assertOk();
-        $kitchenResponseBefore->assertViewHas('orders', function ($orders) use ($sale) {
-            return ! $orders->contains('id', $sale->id);
-        });
-        $kitchenResponseBefore->assertDontSee($sale->transaction_number);
-
-        // 4. Verifikasi Kasir: Kasir melihat pesanan masuk di tabel dengan bukti pembayaran
-        $this->actingAs($this->cashier);
-        $cashierDashboard = $this->get(route('cashier.dashboard'));
-        $cashierDashboard->assertOk();
-        $cashierDashboard->assertSee($sale->transaction_number);
-        $cashierDashboard->assertSee('Bukti Bayar');
-        $cashierDashboard->assertSee('Lihat Bukti');
-
-        // 5. Kasir mengonfirmasi pesanan setelah memeriksa bukti pembayaran
-        $confirmResponse = $this->post(route('cashier.orders.confirm_payment', $sale->id), [
-            'payment_method' => 'qris',
-            'amount_tendered' => 50000,
+        // Simulasi callback Midtrans Snap sukses
+        $callbackResponse = $this->postJson(route('order.midtrans_success', ['M001', $sale->id]), [
+            'transaction_id' => 'MIDTRANS-TRX-12345',
         ]);
-        $confirmResponse->assertRedirect();
+
+        $callbackResponse->assertOk();
+        $callbackResponse->assertJson(['success' => true]);
 
         $sale->refresh();
         $this->assertEquals('paid', $sale->payment_status);
-        $this->assertEquals($this->cashier->id, $sale->confirmed_by);
-        $this->assertNotNull($sale->confirmed_at);
+        $this->assertEquals('completed', $sale->status);
 
-        // 6. Verifikasi Dapur: Pesanan SEKARANG SUDAH MASUK ke dapur karena telah dikonfirmasi kasir!
-        $this->actingAs($this->kitchen);
-        $kitchenResponseAfter = $this->get(route('kitchen.index'));
-        $kitchenResponseAfter->assertOk();
-        $kitchenResponseAfter->assertViewHas('orders', function ($orders) use ($sale) {
-            return $orders->contains('id', $sale->id);
-        });
-        $kitchenResponseAfter->assertSee($sale->transaction_number);
+        $payment = Payment::where('sale_id', $sale->id)->first();
+        $this->assertNotNull($payment);
+        $this->assertEquals('midtrans', $payment->method);
+        $this->assertEquals('MIDTRANS-TRX-12345', $payment->reference_number);
     }
 
     /**
@@ -1100,11 +1047,9 @@ class RestaurantOrderTest extends TestCase
         $this->assertEquals($this->cashier->id, User::getActiveCashierId());
 
         // 2. Pelanggan melakukan pemesanan mandiri via QR Code meja
-        Storage::fake('public');
         $response = $this->post(route('order.checkout', 'M001'), [
             'customer_name' => 'Budi Santoso',
-            'payment_choice' => 'qris',
-            'payment_proof' => UploadedFile::fake()->image('bukti.png'),
+            'payment_choice' => 'cash',
             'items' => [
                 ['id' => $this->food->id, 'quantity' => 1],
             ],
@@ -1420,15 +1365,145 @@ class RestaurantOrderTest extends TestCase
         ]);
     }
 
-    public function test_uploaded_payment_proof_can_be_retrieved_via_storage_url(): void
+    public function test_admin_can_upload_qris_image_and_customer_can_checkout_with_payment_proof_seen_in_cashier_dashboard(): void
     {
         Storage::fake('public');
-        $file = UploadedFile::fake()->image('test_proof.jpg');
-        $path = $file->store('payment_proofs', 'public');
 
-        $response = $this->get('/storage/'.$path);
+        // 1. Admin mengunggah gambar QRIS di halaman Pengaturan Toko & Online
+        $qrisFile = UploadedFile::fake()->image('qris-toko.png', 300, 300);
 
-        $response->assertStatus(200);
-        $this->assertStringContainsString('image/', $response->headers->get('Content-Type') ?? '');
+        $settingResponse = $this->actingAs($this->admin)->put(route('admin.settings.update'), [
+            'store_name' => 'Eranco Cafe',
+            'store_phone' => '082131117996',
+            'store_email' => 'info@eranco.test',
+            'store_address' => 'Jl. Boulevard Makassar',
+            'store_hours' => '08:00 - 21:00 WITA',
+            'online_welcome_title' => 'Selamat Datang',
+            'online_welcome_description' => 'Menu terbaik setiap hari',
+            'attendance_max_distance' => 15,
+            'qris_image' => $qrisFile,
+        ]);
+
+        $settingResponse->assertRedirect(route('admin.settings.index'));
+
+        $qrisPath = Setting::get('qris_image');
+        $this->assertNotNull($qrisPath);
+        Storage::disk('public')->assertExists($qrisPath);
+
+        // 2. Halaman pemesanan meja menampilkan metode pembayaran QRIS dan tombol Download QRIS
+        $orderPage = $this->get(route('order.index', 'M001'));
+        $orderPage->assertOk();
+        $orderPage->assertSee('Pembayaran QRIS');
+        $orderPage->assertSee('Download QRIS');
+        $orderPage->assertSee('Upload Bukti Pembayaran');
+        $orderPage->assertSee($qrisPath);
+
+        // 3. Pelanggan checkout pesanan meja dengan mengunggah bukti pembayaran QRIS
+        $proofFile = UploadedFile::fake()->image('bukti-bayar.jpg', 400, 600);
+
+        $checkoutResponse = $this->post(route('order.checkout', 'M001'), [
+            'customer_name' => 'Rina QRIS',
+            'customer_phone' => '081234567890',
+            'payment_choice' => 'qris',
+            'payment_proof' => $proofFile,
+            'items' => [
+                ['id' => $this->food->id, 'quantity' => 1],
+            ],
+        ]);
+
+        $sale = Sale::where('customer_name', 'Rina QRIS')->first();
+        $this->assertNotNull($sale);
+        $this->assertNotNull($sale->payment_proof);
+        Storage::disk('public')->assertExists($sale->payment_proof);
+        $checkoutResponse->assertRedirect(route('order.status', ['M001', $sale->id]));
+
+        // 4. Halaman Pesanan Masuk Kasir menampilkan tombol Lihat Bukti Bayar
+        $cashierPage = $this->actingAs($this->cashier)->get(route('cashier.dashboard'));
+        $cashierPage->assertOk();
+        $cashierPage->assertSee('Lihat Bukti Bayar');
+        $cashierPage->assertSee($sale->payment_proof);
+    }
+
+    public function test_admin_can_configure_qris_and_bank_transfer_and_customer_sees_both_on_table_order(): void
+    {
+        Storage::fake('public');
+        $qrisFile = UploadedFile::fake()->image('qris-toko-v2.png', 300, 300);
+
+        $settingResponse = $this->actingAs($this->admin)->put(route('admin.settings.update'), [
+            'store_name' => 'By Coffee',
+            'store_phone' => '082131117996',
+            'store_email' => 'info@bycoffee.test',
+            'store_address' => 'Jl. Boulevard No. 1',
+            'store_hours' => '08:00 - 22:00 WITA',
+            'online_welcome_title' => 'Selamat Datang',
+            'online_welcome_description' => 'Kopi nikmat setiap hari',
+            'attendance_max_distance' => 15,
+            'payment_qris_image' => $qrisFile,
+            'payment_qris_name' => 'BY COFFEE QRIS',
+            'payment_qris_notes' => 'Scan QRIS resmi kami.',
+            'payment_bank_name' => 'Bank Mandiri',
+            'payment_bank_account_number' => '1520099887766',
+            'payment_bank_account_holder' => 'PT By Coffee Nusantara',
+            'payment_bank_notes' => 'Cantumkan nomor meja pada keterangan transfer.',
+        ]);
+
+        $settingResponse->assertRedirect(route('admin.settings.index'));
+
+        // Halaman pemesanan meja menampilkan QRIS (beserta foto), Transfer Bank, dan Tunai di Kasir
+        $orderPage = $this->get(route('order.index', 'M001'));
+        $orderPage->assertOk();
+        $orderPage->assertSee('QRIS');
+        $orderPage->assertSee('Transfer Bank');
+        $orderPage->assertSee('Bayar Tunai di Kasir');
+        $orderPage->assertSee('Bank Mandiri');
+        $orderPage->assertSee('1520099887766');
+        $orderPage->assertSee('PT By Coffee Nusantara');
+        $orderPage->assertSee(Setting::get('payment_qris_image'));
+
+        // Pelanggan checkout menggunakan Transfer Bank + unggah bukti bayar
+        $transferProof = UploadedFile::fake()->image('bukti-transfer.jpg', 400, 600);
+        $checkoutResponse = $this->post(route('order.checkout', 'M001'), [
+            'customer_name' => 'Andi Transfer',
+            'payment_choice' => 'transfer',
+            'payment_proof' => $transferProof,
+            'items' => [
+                ['id' => $this->food->id, 'quantity' => 1],
+            ],
+        ]);
+
+        $sale = Sale::where('customer_name', 'Andi Transfer')->first();
+        $this->assertNotNull($sale);
+        $this->assertNotNull($sale->payment_proof);
+        $checkoutResponse->assertRedirect(route('order.status', ['M001', $sale->id]));
+
+        $payment = Payment::where('sale_id', $sale->id)->first();
+        $this->assertNotNull($payment);
+        $this->assertEquals('transfer', $payment->method);
+        $this->assertEquals($sale->payment_proof, $payment->payment_proof);
+
+        // Halaman status pesanan transfer tidak menampilkan tombol Midtrans maupun opsi bayar tunai di kasir
+        $statusPage = $this->get(route('order.status', ['M001', $sale->id]));
+        $statusPage->assertOk();
+        $statusPage->assertSee('Bukti Pembayaran Transfer Bank');
+        $statusPage->assertDontSee('Bayar Sekarang via Midtrans');
+        $statusPage->assertDontSee('Opsi Bayar Tunai di Kasir:');
+
+        // Pelanggan checkout memilih Bayar Tunai di Kasir -> halaman status menampilkan gambar QRIS (bukan tombol Midtrans)
+        $cashResponse = $this->post(route('order.checkout', 'M001'), [
+            'customer_name' => 'Siti Tunai',
+            'payment_choice' => 'cash',
+            'items' => [
+                ['id' => $this->food->id, 'quantity' => 1],
+            ],
+        ]);
+        $cashSale = Sale::where('customer_name', 'Siti Tunai')->first();
+        $this->assertNotNull($cashSale);
+        $cashResponse->assertRedirect(route('order.status', ['M001', $cashSale->id]));
+
+        $cashStatusPage = $this->get(route('order.status', ['M001', $cashSale->id]));
+        $cashStatusPage->assertOk();
+        $cashStatusPage->assertSee(Setting::get('payment_qris_image'));
+        $cashStatusPage->assertSee('Opsi Bayar Tunai di Kasir:');
+        $cashStatusPage->assertDontSee('Bayar Sekarang via Midtrans');
     }
 }

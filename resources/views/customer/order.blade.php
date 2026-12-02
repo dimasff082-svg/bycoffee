@@ -428,7 +428,7 @@
             </div>
 
             <!-- Form Pesanan Pelanggan -->
-            <form id="checkoutForm" action="{{ route('order.checkout', $table->table_number) }}" method="POST" class="flex flex-col flex-1 overflow-hidden">
+            <form id="checkoutForm" action="{{ route('order.checkout', $table->table_number) }}" method="POST" enctype="multipart/form-data" class="flex flex-col flex-1 overflow-hidden">
                 @csrf
                 <div class="p-5 overflow-y-auto space-y-4 flex-1">
                     <!-- Selected Items List -->
@@ -479,38 +479,177 @@
                             </p>
                         </div>
                     @else
-                        <!-- Pilihan Metode Pembayaran Khusus Non-Open Bill -->
-                        <div class="pt-3 border-t border-slate-100 space-y-2">
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Metode Pembayaran *</label>
-                            <div class="space-y-2.5">
-                                <!-- 1. Midtrans Snap Online Gateway -->
-                                <label class="flex items-start gap-3 p-3.5 rounded-2xl border-2 border-amber-500 bg-amber-50/40 cursor-pointer transition payment-card" id="card-midtrans">
-                                    <input type="radio" name="payment_choice" value="midtrans" class="mt-0.5 text-amber-600 focus:ring-amber-500" checked onchange="handlePaymentChange(this.value)">
-                                    <div class="flex-1">
-                                        <div class="flex items-center justify-between">
-                                            <span class="text-xs font-extrabold text-slate-900">Bayar Online Sekarang (QRIS / E-Wallet)</span>
-                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-600 text-white shadow-2xs">Payment Gateway</span>
-                                        </div>
-                                        <p class="text-[11px] text-slate-500 mt-0.5">Scan QRIS (GoPay, OVO, ShopeePay) atau Virtual Account otomatis via Midtrans.</p>
+                        @php
+                            $resolvedQrisImage = $qrisImage ?? ($storeQrisImage ?? null);
+                        @endphp
+                        <!-- Pilihan Metode Pembayaran: QRIS & Transfer Bank + Upload Bukti Bayar -->
+                        <div class="pt-3 border-t border-slate-100 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <label class="block text-xs font-bold text-slate-700">Pilih Metode Pembayaran <span class="text-rose-600">*</span></label>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    QRIS / Transfer / Tunai
+                                </span>
+                            </div>
+
+                            <!-- Radio Pilihan Metode Pembayaran -->
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <label id="card-qris"
+                                    class="flex items-center gap-2.5 p-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/50 cursor-pointer transition payment-card">
+                                    <input type="radio" name="payment_choice" value="qris" class="text-emerald-600 focus:ring-emerald-500" checked onchange="handlePaymentChange(this.value)">
+                                    <div class="min-w-0">
+                                        <span class="text-xs font-black text-slate-900 block truncate">QRIS</span>
+                                        <span class="text-[10px] text-slate-500 block truncate">Scan &amp; Bayar</span>
                                     </div>
                                 </label>
 
-                                <!-- 2. Bayar Tunai ke Kasir -->
-                                <label class="flex items-start gap-3 p-3.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer hover:border-slate-300 transition payment-card" id="card-cash">
-                                    <input type="radio" name="payment_choice" value="cash" class="mt-0.5 text-amber-600 focus:ring-amber-500" onchange="handlePaymentChange(this.value)">
-                                    <div class="flex-1">
-                                        <div class="flex items-center justify-between">
-                                            <span class="text-xs font-bold text-slate-900">Bayar Tunai di Kasir</span>
-                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">Tunai</span>
-                                        </div>
-                                        <p class="text-[11px] text-slate-500 mt-0.5">Kirim pesanan ke dapur sekarang, lalu Anda dapat langsung menuju ke kasir untuk membayar tunai.</p>
+                                <label id="card-transfer"
+                                    class="flex items-center gap-2.5 p-3 rounded-2xl border-2 border-slate-200 bg-white hover:border-slate-300 cursor-pointer transition payment-card">
+                                    <input type="radio" name="payment_choice" value="transfer" class="text-blue-600 focus:ring-blue-500" onchange="handlePaymentChange(this.value)">
+                                    <div class="min-w-0">
+                                        <span class="text-xs font-black text-slate-900 block truncate">Transfer Bank</span>
+                                        <span class="text-[10px] text-slate-500 block truncate">{{ $bankName ?? 'Rekening Toko' }}</span>
                                     </div>
                                 </label>
+
+                                <label id="card-cash"
+                                    class="flex items-center gap-2.5 p-3 rounded-2xl border-2 border-slate-200 bg-white hover:border-slate-300 cursor-pointer transition payment-card">
+                                    <input type="radio" name="payment_choice" value="cash" class="text-amber-600 focus:ring-amber-500" onchange="handlePaymentChange(this.value)">
+                                    <div class="min-w-0">
+                                        <span class="text-xs font-black text-slate-900 block truncate">Tunai di Kasir</span>
+                                        <span class="text-[10px] text-slate-500 block truncate">Bayar di Kasir</span>
+                                    </div>
+                                </label>
+                            </div>
+
+                            <div id="paymentDetailBox" class="p-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50/40 space-y-3">
+                                <!-- 1. Panel QRIS -->
+                                <div id="qrisPaymentPanel" class="space-y-3">
+                                    <div class="flex items-center justify-between border-b border-emerald-200/70 pb-2">
+                                        <div>
+                                            <span class="text-[10px] uppercase font-bold text-slate-500 block">Merchant QRIS</span>
+                                            <span class="text-xs font-extrabold text-slate-900 block">{{ $qrisName ?? $storeName }}</span>
+                                        </div>
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-600 text-white shadow-2xs">Pembayaran QRIS</span>
+                                    </div>
+
+                                    @if(!empty($resolvedQrisImage))
+                                        <div class="bg-white rounded-2xl p-3 sm:p-4 border border-emerald-200 flex flex-col items-center text-center space-y-2.5 shadow-2xs">
+                                            <button type="button" onclick="openQrisZoomModal('{{ $resolvedQrisImage }}')"
+                                                class="group relative focus:outline-none cursor-pointer inline-flex flex-col items-center" title="Ketuk untuk memperbesar QRIS">
+                                                <div class="inline-flex items-center justify-center p-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xs">
+                                                    <img id="storeQrisImg" src="{{ $resolvedQrisImage }}" alt="QRIS {{ $storeName }}"
+                                                        class="w-auto h-auto max-w-[260px] sm:max-w-[320px] max-h-80 object-contain rounded-xl block transition group-hover:scale-[1.02]">
+                                                </div>
+                                                <span class="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 group-hover:underline">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+                                                    </svg>
+                                                    Ketuk gambar untuk memperbesar
+                                                </span>
+                                            </button>
+                                            <a href="{{ $resolvedQrisImage }}" download="QRIS-{{ \Illuminate\Support\Str::slug($storeName) }}.png"
+                                                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition active:scale-95">
+                                                <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                                </svg>
+                                                <span>Download QRIS</span>
+                                            </a>
+                                        </div>
+                                    @else
+                                        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-center text-xs text-amber-800">
+                                            <span class="font-bold block">QRIS belum diunggah oleh Admin Toko.</span>
+                                            <span class="text-[11px]">Silakan hubungi kasir atau atur gambar QRIS melalui halaman Pengaturan Toko &amp; Online.</span>
+                                        </div>
+                                    @endif
+
+                                    <p class="text-[11px] text-slate-600 leading-relaxed bg-white/80 p-2.5 rounded-xl border border-emerald-200/60">
+                                        <strong class="text-slate-800">Petunjuk QRIS:</strong>
+                                        {{ !empty($qrisNotes) ? $qrisNotes : 'Scan atau download QRIS di atas menggunakan m-Banking / e-Wallet (GoPay, OVO, DANA, ShopeePay, BCA, BRI, dll), lalu unggah bukti bayar di bawah.' }}
+                                    </p>
+                                </div>
+
+                                <!-- 2. Panel Transfer Bank -->
+                                <div id="transferPaymentPanel" class="hidden space-y-3">
+                                    <div class="flex items-center justify-between border-b border-blue-200/70 pb-2">
+                                        <div>
+                                            <span class="text-[10px] uppercase font-bold text-slate-500 block">Transfer Rekening Bank</span>
+                                            <span class="text-xs font-extrabold text-slate-900 block">{{ $bankName ?? 'Bank Toko' }}</span>
+                                        </div>
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-600 text-white shadow-2xs">Transfer Manual</span>
+                                    </div>
+
+                                    @if(!empty($bankAccountNumber))
+                                        <div class="bg-white rounded-xl border border-blue-200 p-3.5 space-y-2.5 shadow-2xs">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <span class="text-[10px] font-bold uppercase text-slate-400 block">Nomor Rekening</span>
+                                                    <span id="bankAccountNumberText" class="text-base font-black font-mono text-slate-900 tracking-wide">{{ $bankAccountNumber }}</span>
+                                                </div>
+                                                <button type="button" onclick="copyBankAccountNumber()"
+                                                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold transition cursor-pointer shrink-0">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                                                    </svg>
+                                                    <span id="copyBankText">Salin</span>
+                                                </button>
+                                            </div>
+                                            @if(!empty($bankAccountHolder))
+                                                <div class="pt-2 border-t border-slate-100">
+                                                    <span class="text-[10px] font-bold uppercase text-slate-400 block">Atas Nama</span>
+                                                    <span class="text-xs font-bold text-slate-800">{{ $bankAccountHolder }}</span>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    @else
+                                        <div class="bg-white border border-dashed border-blue-300 rounded-xl p-3 text-center text-xs text-slate-700">
+                                            <span class="font-bold block">Nomor Rekening Belum Diatur</span>
+                                            <span class="text-[11px] text-slate-500">Admin toko dapat melengkapi informasi rekening bank melalui menu Pengaturan Toko &amp; Online.</span>
+                                        </div>
+                                    @endif
+
+                                    <p class="text-[11px] text-slate-600 leading-relaxed bg-white/80 p-2.5 rounded-xl border border-blue-200/60">
+                                        <strong class="text-slate-800">Petunjuk Transfer:</strong>
+                                        {{ !empty($bankNotes) ? $bankNotes : 'Silakan transfer sesuai total tagihan ke nomor rekening di atas, lalu unggah bukti transfer di bawah ini agar kasir dapat memverifikasi pesanan Anda.' }}
+                                    </p>
+                                </div>
+
+                                <!-- 3. Panel Bayar Tunai di Kasir -->
+                                <div id="cashPaymentPanel" class="hidden space-y-2.5">
+                                    <div class="flex items-center justify-between border-b border-amber-200/70 pb-2">
+                                        <div>
+                                            <span class="text-[10px] uppercase font-bold text-slate-500 block">Pembayaran Langsung</span>
+                                            <span class="text-xs font-extrabold text-slate-900 block">Bayar Tunai di Kasir</span>
+                                        </div>
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-600 text-white shadow-2xs">Tunai (Cash)</span>
+                                    </div>
+                                    <div class="bg-white rounded-xl border border-amber-200 p-3.5 text-xs text-slate-700 leading-relaxed space-y-1 shadow-2xs">
+                                        <p class="font-bold text-slate-900">Tidak perlu mengunggah bukti transfer.</p>
+                                        <p class="text-[11px] text-slate-600">
+                                            Setelah menekan tombol kirim, silakan langsung menuju ke <strong>meja kasir</strong> untuk membayar secara tunai agar pesanan Anda segera dikonfirmasi dan diproses dapur.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <!-- Upload Bukti Pembayaran -->
+                                <div id="proofUploadWrapper" class="pt-2 border-t border-emerald-200/70 space-y-2">
+                                    <label id="proofUploadLabel" for="paymentProofInput" class="block text-xs font-bold text-slate-800">
+                                        Upload Bukti Pembayaran <span class="text-rose-600">*</span>
+                                    </label>
+                                    <input type="file" id="paymentProofInput" name="payment_proof" accept="image/png,image/jpeg,image/jpg,image/webp" required
+                                        onchange="previewPaymentProof(this)"
+                                        class="w-full text-xs text-slate-600 bg-white border border-slate-300 rounded-xl p-1.5 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 file:cursor-pointer">
+                                    <p class="text-[11px] text-slate-500">Kirimkan screenshot/foto bukti pembayaran agar kasir dapat langsung mengonfirmasi pesanan Anda (Maks. 5 MB).</p>
+
+                                    <div id="paymentProofPreviewContainer" class="hidden mt-2 bg-white rounded-xl p-2.5 border border-emerald-200 text-center">
+                                        <span class="block text-[10px] font-bold text-emerald-700 uppercase tracking-wider mb-1.5">Pratinjau Bukti Pembayaran</span>
+                                        <img id="paymentProofPreviewImg" src="#" alt="Pratinjau Bukti Bayar" class="max-h-44 mx-auto rounded-lg object-contain border border-slate-100">
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
                         <div id="paymentNotice" class="bg-amber-50 p-3.5 rounded-2xl text-[11px] text-amber-900 leading-relaxed border border-amber-200/60">
-                            Setelah menekan <strong>Kirim & Bayar Online</strong>, jendela pembayaran Midtrans akan terbuka untuk pembayaran instan via QRIS / E-Wallet.
+                            Setelah melakukan pembayaran QRIS atau Transfer Bank dan mengunggah bukti pembayaran, tekan <strong>Kirim Pesanan &amp; Bukti Bayar</strong> agar pesanan diteruskan ke kasir.
                         </div>
                     @endif
                 </div>
@@ -524,11 +663,48 @@
                     <button type="submit" id="btnSubmitOrder"
                         class="px-6 py-3 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-lg shadow-amber-600/20 transition transform hover:scale-105 active:scale-95 flex items-center gap-2">
                         <span id="btnSubmitText">
-                            {{ $activeOpenBill ? 'Kirim ke Dapur (Tanpa Bayar Sekarang) &rarr;' : 'Kirim & Bayar Online &rarr;' }}
+                            {{ $activeOpenBill ? 'Kirim ke Dapur (Tanpa Bayar Sekarang) →' : 'Kirim Pesanan & Bukti Bayar →' }}
                         </span>
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Modal Zoom Gambar QRIS -->
+    <div id="qrisZoomModal" class="fixed inset-0 z-[60] hidden bg-black/80 backdrop-blur-xs flex items-center justify-center p-4" onclick="closeQrisZoomModal()">
+        <div class="relative bg-white rounded-3xl p-4 sm:p-5 max-w-md w-full shadow-2xl text-center space-y-3" onclick="event.stopPropagation()">
+            <button type="button" onclick="closeQrisZoomModal()"
+                class="absolute top-3 right-3 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
+                title="Tutup">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+            <div class="pt-1">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Scan Pembayaran QRIS</span>
+                <h4 class="text-sm font-black text-slate-900">{{ $storeName }}</h4>
+            </div>
+            <img id="qrisZoomModalImg" src="" alt="QRIS {{ $storeName }}"
+                class="w-full max-h-[65vh] object-contain rounded-2xl border border-slate-100 bg-white">
+            <div class="flex items-center justify-center gap-2 pt-1">
+                @php
+                    $resolvedZoomQrisImage = $qrisImage ?? ($storeQrisImage ?? null);
+                @endphp
+                @if(!empty($resolvedZoomQrisImage))
+                    <a href="{{ $resolvedZoomQrisImage }}" download="QRIS-{{ \Illuminate\Support\Str::slug($storeName) }}.png"
+                        class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        <span>Download QRIS</span>
+                    </a>
+                @endif
+                <button type="button" onclick="closeQrisZoomModal()"
+                    class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer">
+                    Tutup
+                </button>
+            </div>
         </div>
     </div>
 
@@ -921,42 +1097,147 @@
 
         function handlePaymentChange(val) {
             document.querySelectorAll('.payment-card').forEach(c => {
-                c.classList.remove('border-amber-500', 'bg-amber-50/40', 'border-slate-300');
+                c.classList.remove('border-emerald-500', 'bg-emerald-50/50', 'border-blue-500', 'bg-blue-50/50', 'border-amber-500', 'bg-amber-50/50', 'border-amber-500', 'bg-amber-50/40', 'border-slate-300');
                 c.classList.add('border-slate-200', 'bg-white');
             });
 
             const card = document.getElementById(`card-${val}`);
-            const notice = document.getElementById('paymentNotice');
+            const qrisPanel = document.getElementById('qrisPaymentPanel');
+            const transferPanel = document.getElementById('transferPaymentPanel');
+            const cashPanel = document.getElementById('cashPaymentPanel');
+            const detailBox = document.getElementById('paymentDetailBox');
+            const proofWrapper = document.getElementById('proofUploadWrapper');
+            const proofLabel = document.getElementById('proofUploadLabel');
+            const proofInput = document.getElementById('paymentProofInput');
+            const proofPreviewContainer = document.getElementById('paymentProofPreviewContainer');
             const submitText = document.getElementById('btnSubmitText');
+            const notice = document.getElementById('paymentNotice');
 
-            if (val === 'midtrans') {
+            if (val === 'qris') {
                 if (card) {
                     card.classList.remove('border-slate-200', 'bg-white');
-                    card.classList.add('border-amber-500', 'bg-amber-50/40');
+                    card.classList.add('border-emerald-500', 'bg-emerald-50/50');
                 }
-                submitText.innerHTML = 'Kirim & Bayar Online &rarr;';
-                notice.innerHTML = 'Setelah menekan <strong>Kirim & Bayar Online</strong>, jendela pembayaran Midtrans akan terbuka untuk pembayaran instan via QRIS / E-Wallet.';
+                if (qrisPanel) qrisPanel.classList.remove('hidden');
+                if (transferPanel) transferPanel.classList.add('hidden');
+                if (cashPanel) cashPanel.classList.add('hidden');
+                if (detailBox) {
+                    detailBox.classList.remove('border-blue-500', 'bg-blue-50/40', 'border-amber-500', 'bg-amber-50/40');
+                    detailBox.classList.add('border-emerald-500', 'bg-emerald-50/40');
+                }
+                if (proofWrapper) {
+                    proofWrapper.classList.remove('hidden', 'border-blue-200/70');
+                    proofWrapper.classList.add('border-emerald-200/70');
+                }
+                if (proofInput) proofInput.required = true;
+                if (proofLabel) {
+                    proofLabel.innerHTML = 'Upload Bukti Pembayaran QRIS <span class="text-rose-600">*</span>';
+                }
+                if (submitText) submitText.innerHTML = 'Kirim Pesanan &amp; Bukti Bayar &rarr;';
+                if (notice) {
+                    notice.innerHTML = 'Setelah melakukan pembayaran QRIS dan mengunggah bukti pembayaran, tekan <strong>Kirim Pesanan &amp; Bukti Bayar</strong> agar pesanan diteruskan ke kasir.';
+                }
+            } else if (val === 'transfer') {
+                if (card) {
+                    card.classList.remove('border-slate-200', 'bg-white');
+                    card.classList.add('border-blue-500', 'bg-blue-50/50');
+                }
+                if (qrisPanel) qrisPanel.classList.add('hidden');
+                if (transferPanel) transferPanel.classList.remove('hidden');
+                if (cashPanel) cashPanel.classList.add('hidden');
+                if (detailBox) {
+                    detailBox.classList.remove('border-emerald-500', 'bg-emerald-50/40', 'border-amber-500', 'bg-amber-50/40');
+                    detailBox.classList.add('border-blue-500', 'bg-blue-50/40');
+                }
+                if (proofWrapper) {
+                    proofWrapper.classList.remove('hidden', 'border-emerald-200/70');
+                    proofWrapper.classList.add('border-blue-200/70');
+                }
+                if (proofInput) proofInput.required = true;
+                if (proofLabel) {
+                    proofLabel.innerHTML = 'Upload Bukti Transfer Bank <span class="text-rose-600">*</span>';
+                }
+                if (submitText) submitText.innerHTML = 'Kirim Pesanan &amp; Bukti Bayar &rarr;';
+                if (notice) {
+                    notice.innerHTML = 'Setelah melakukan Transfer Bank dan mengunggah bukti transfer, tekan <strong>Kirim Pesanan &amp; Bukti Bayar</strong> agar pesanan diteruskan ke kasir.';
+                }
             } else if (val === 'cash') {
                 if (card) {
                     card.classList.remove('border-slate-200', 'bg-white');
-                    card.classList.add('border-amber-500', 'bg-amber-50/40');
+                    card.classList.add('border-amber-500', 'bg-amber-50/50');
                 }
-                submitText.innerHTML = 'Kirim Pesanan (Bayar di Kasir) &rarr;';
-                notice.innerHTML = 'Pesanan akan langsung dikirim ke Dapur. Anda dapat langsung menuju kasir untuk membayar tunai.';
-            } else if (val === 'open_bill') {
-                if (card) {
-                    card.classList.remove('border-slate-200', 'bg-white');
-                    card.classList.add('border-emerald-500', 'bg-emerald-50/60');
+                if (qrisPanel) qrisPanel.classList.add('hidden');
+                if (transferPanel) transferPanel.classList.add('hidden');
+                if (cashPanel) cashPanel.classList.remove('hidden');
+                if (detailBox) {
+                    detailBox.classList.remove('border-emerald-500', 'bg-emerald-50/40', 'border-blue-500', 'bg-blue-50/40');
+                    detailBox.classList.add('border-amber-500', 'bg-amber-50/40');
                 }
-                submitText.innerHTML = 'Kirim Pesanan (Gabung Open Bill) &rarr;';
-                notice.innerHTML = 'Pesanan akan langsung diproses Dapur dan dimasukkan ke Open Bill meja. Anda tidak perlu bayar sekarang, melainkan saat selesai makan di kasir.';
+                if (proofWrapper) proofWrapper.classList.add('hidden');
+                if (proofInput) {
+                    proofInput.required = false;
+                    proofInput.value = '';
+                }
+                if (proofPreviewContainer) proofPreviewContainer.classList.add('hidden');
+                if (submitText) submitText.innerHTML = 'Kirim Pesanan (Bayar di Kasir) &rarr;';
+                if (notice) {
+                    notice.innerHTML = 'Setelah menekan <strong>Kirim Pesanan (Bayar di Kasir)</strong>, silakan langsung menuju kasir untuk melakukan pembayaran tunai.';
+                }
+            }
+        }
+
+        function copyBankAccountNumber() {
+            const textEl = document.getElementById('bankAccountNumberText');
+            const labelEl = document.getElementById('copyBankText');
+            if (!textEl) return;
+
+            const accountNumber = textEl.innerText.trim();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(accountNumber).then(() => {
+                    if (labelEl) {
+                        labelEl.innerText = 'Tersalin!';
+                        setTimeout(() => { labelEl.innerText = 'Salin'; }, 2000);
+                    }
+                });
+            }
+        }
+
+        function openQrisZoomModal(imageUrl) {
+            const modal = document.getElementById('qrisZoomModal');
+            const img = document.getElementById('qrisZoomModalImg');
+            if (modal && img) {
+                img.src = imageUrl;
+                modal.classList.remove('hidden');
+            }
+        }
+
+        function closeQrisZoomModal() {
+            const modal = document.getElementById('qrisZoomModal');
+            if (modal) {
+                modal.classList.add('hidden');
+            }
+        }
+
+        function previewPaymentProof(input) {
+            const container = document.getElementById('paymentProofPreviewContainer');
+            const img = document.getElementById('paymentProofPreviewImg');
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    img.src = e.target.result;
+                    container.classList.remove('hidden');
+                };
+                reader.readAsDataURL(input.files[0]);
+            } else {
+                container.classList.add('hidden');
+                img.src = '#';
             }
         }
 
         document.getElementById('checkoutForm')?.addEventListener('submit', async function(e) {
-            const selectedMethod = document.querySelector('input[name="payment_choice"]:checked')?.value || (isActiveOpenBill ? 'open_bill' : 'cash');
+            const selectedMethod = document.querySelector('input[name="payment_choice"]:checked')?.value || document.querySelector('input[name="payment_choice"]')?.value || (isActiveOpenBill ? 'open_bill' : 'qris');
             if (selectedMethod !== 'midtrans') {
-                // Biarkan form submit biasa untuk tunai atau open bill
+                // Biarkan form submit biasa (multipart/form-data untuk QRIS/Transfer bukti bayar atau open bill)
                 return true;
             }
 

@@ -25,12 +25,14 @@ use App\Http\Controllers\Owner\DashboardController;
 use App\Http\Controllers\Owner\OrderCancellationController as OwnerOrderCancellationController;
 use App\Http\Controllers\Owner\ProfitLossController as OwnerProfitLossController;
 use App\Http\Controllers\Owner\ReportController;
+use App\Http\Controllers\Pelayanan\MenuController as PelayananMenuController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\TakeawayOrderController;
 use App\Http\Controllers\Warehouse\ExpenseController as WarehouseExpenseController;
 use App\Http\Controllers\Warehouse\RawMaterialController as WarehouseRawMaterialController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 
 // Redirect root to login or appropriate dashboard
 Route::get('/', function () {
@@ -47,6 +49,9 @@ Route::get('/', function () {
         }
         if ($user->isWarehouse()) {
             return redirect()->route('warehouse.raw_materials.index');
+        }
+        if ($user->isPelayanan()) {
+            return redirect()->route('pelayanan.menu.index');
         }
         if ($user->isCashier()) {
             return redirect()->route('cashier.dashboard');
@@ -254,14 +259,36 @@ Route::middleware(['auth', 'role:warehouse,admin,owner'])->prefix('warehouse')->
     Route::delete('/expenses/{expense}', [WarehouseExpenseController::class, 'destroy'])->name('expenses.destroy');
 });
 
-// Presensi Karyawan Mandiri (Kasir & Staf Warehouse)
-Route::middleware(['auth', 'role:cashier,warehouse,admin,owner'])->prefix('attendance')->name('attendance.')->group(function () {
+// Presensi Karyawan Mandiri (Kasir, Staf Warehouse, & Pelayanan)
+Route::middleware(['auth', 'role:cashier,warehouse,pelayanan,admin,owner'])->prefix('attendance')->name('attendance.')->group(function () {
     Route::get('/', [AttendanceController::class, 'index'])->name('index');
     Route::post('/', [AttendanceController::class, 'store'])->name('store');
 });
 
-// Slip Gaji Karyawan Mandiri (Kasir & Staf Warehouse)
-Route::middleware(['auth', 'role:cashier,warehouse,admin,owner'])->prefix('my-salaries')->name('my_salaries.')->group(function () {
+// Slip Gaji Karyawan Mandiri (Kasir, Staf Warehouse, & Pelayanan)
+Route::middleware(['auth', 'role:cashier,warehouse,pelayanan,admin,owner'])->prefix('my-salaries')->name('my_salaries.')->group(function () {
     Route::get('/', [EmployeeSalaryController::class, 'index'])->name('index');
     Route::get('/{salary}/print', [EmployeeSalaryController::class, 'print'])->name('print');
 });
+
+// Pelayanan (Waiter / Service Staff) Routes
+Route::middleware(['auth', 'role:pelayanan,admin,owner'])->prefix('pelayanan')->name('pelayanan.')->group(function () {
+    // Katalog Daftar Menu (Pure Read-Only)
+    Route::get('/menu', [PelayananMenuController::class, 'index'])->name('menu.index');
+});
+
+// Fallback Route untuk Melayani File Public Storage (Bukti Pembayaran, Foto Produk, dll)
+// Berfungsi andal di Windows & Server Hosting baik ada maupun tanpa symbolic link
+Route::get('/storage/{path}', function (string $path) {
+    $cleanPath = str_replace(['..', '\\'], ['', '/'], $path);
+    $disk = Storage::disk('public');
+
+    abort_unless($disk->exists($cleanPath), 404);
+
+    $mime = $disk->mimeType($cleanPath) ?: 'application/octet-stream';
+
+    return response($disk->get($cleanPath), 200, [
+        'Content-Type' => $mime,
+        'Cache-Control' => 'public, max-age=86400',
+    ]);
+})->where('path', '.*')->name('storage.file');

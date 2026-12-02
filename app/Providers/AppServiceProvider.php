@@ -25,11 +25,13 @@ class AppServiceProvider extends ServiceProvider
         View::composer('*', function ($view) {
             $settings = Setting::allMapped();
             $storeLogo = Setting::getLogoUrl();
+            $storeQrisImage = Setting::getQrisImageUrl();
             [$storeNameLine1, $storeNameLine2] = Setting::getStoreNameLines();
 
             $view->with([
                 'storeSettings' => $settings,
                 'storeLogo' => $storeLogo,
+                'storeQrisImage' => $storeQrisImage,
                 'storeName' => Setting::getStoreName(),
                 'storeNameLine1' => $storeNameLine1,
                 'storeNameLine2' => $storeNameLine2,
@@ -37,7 +39,6 @@ class AppServiceProvider extends ServiceProvider
                 'storeEmail' => $settings['store_email'] ?? Setting::DEFAULTS['store_email'],
                 'storeAddress' => $settings['store_address'] ?? Setting::DEFAULTS['store_address'],
                 'storeHours' => $settings['store_hours'] ?? Setting::DEFAULTS['store_hours'],
-                'paymentQrisImageUrl' => Setting::getQrisImageUrl(),
             ]);
         });
     }

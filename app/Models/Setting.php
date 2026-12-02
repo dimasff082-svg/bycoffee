@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 
 class Setting extends Model
 {
@@ -61,6 +62,7 @@ class Setting extends Model
         'attendance_office_longitude' => '119.441929',
         'order_notification_whatsapp' => '',
         'app_logo' => null,
+        'qris_image' => null,
         'payment_qris_image' => null,
         'payment_qris_name' => 'Fira Cake QRIS',
         'payment_qris_notes' => 'Scan kode QRIS di atas untuk melakukan pembayaran langsung.',
@@ -126,13 +128,19 @@ class Setting extends Model
     }
 
     /**
-     * Mengambil URL gambar kode QRIS resmi toko (jika telah diunggah oleh admin).
+     * Mengambil URL gambar QRIS toko resmi jika telah diunggah Admin.
      */
     public static function getQrisImageUrl(): ?string
     {
-        $image = static::get('payment_qris_image');
-        if (! empty($image)) {
-            return asset('storage/'.$image);
+        $candidates = array_filter([
+            static::get('payment_qris_image'),
+            static::get('qris_image'),
+        ]);
+
+        foreach ($candidates as $qris) {
+            if (Storage::disk('public')->exists($qris) || file_exists(public_path('storage/'.$qris))) {
+                return '/storage/'.ltrim(str_replace('\\', '/', $qris), '/');
+            }
         }
 
         return null;

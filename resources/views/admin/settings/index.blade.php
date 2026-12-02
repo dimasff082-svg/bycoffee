@@ -199,27 +199,31 @@
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <!-- Foto Barcode QRIS -->
+                            <!-- Foto Barcode QRIS (Kotak pratinjau menyesuaikan bentuk foto asli) -->
                             <div class="space-y-2">
                                 <label class="block text-xs font-bold text-[#262017]">
                                     Gambar / Barcode QRIS Toko
                                 </label>
+                                @php
+                                    $adminQrisPreviewUrl = $storeQrisImage ?? (! empty($settings['payment_qris_image']) ? '/storage/'.$settings['payment_qris_image'] : (! empty($settings['qris_image']) ? '/storage/'.$settings['qris_image'] : null));
+                                @endphp
                                 <div class="flex items-start gap-4 p-3 bg-white rounded-xl border border-dashed border-[#d6cfc2]">
-                                    <div class="w-24 h-24 shrink-0 rounded-lg bg-[#faf8f5] border border-slate-200 overflow-hidden flex items-center justify-center">
-                                        @if(!empty($settings['payment_qris_image']))
-                                            <img src="{{ asset('storage/'.$settings['payment_qris_image']) }}" alt="QRIS Toko" class="w-full h-full object-contain">
+                                    <div id="qrisPreviewContainer" class="min-w-24 max-w-[150px] max-h-40 shrink-0 rounded-xl bg-[#faf8f5] border border-slate-200 p-1.5 flex items-center justify-center overflow-hidden">
+                                        @if(!empty($adminQrisPreviewUrl))
+                                            <img id="qrisPreviewImg" src="{{ $adminQrisPreviewUrl }}" alt="QRIS Toko" class="max-w-full max-h-36 w-auto h-auto object-contain rounded-lg shadow-2xs">
                                         @else
-                                            <div class="text-center p-2 text-[10px] text-slate-400">
+                                            <div id="qrisPlaceholder" class="text-center p-2 text-[10px] text-slate-400">
                                                 <svg class="w-6 h-6 mx-auto mb-1 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg>
                                                 Belum ada foto QRIS
                                             </div>
+                                            <img id="qrisPreviewImg" src="" alt="QRIS Toko" class="hidden max-w-full max-h-36 w-auto h-auto object-contain rounded-lg shadow-2xs">
                                         @endif
                                     </div>
                                     <div class="flex-1 space-y-2">
-                                        <input type="file" name="payment_qris_image" accept="image/*"
+                                        <input type="file" name="payment_qris_image" id="paymentQrisInput" accept="image/*" onchange="previewQrisSettingFile(this)"
                                             class="w-full text-xs text-[#786e60] file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-[#c59b27] file:text-stone-950 hover:file:bg-[#a98119] file:cursor-pointer">
-                                        <p class="text-[10px] text-[#786e60]">Format: PNG, JPG, JPEG, WEBP. Maks: 2MB.</p>
-                                        @if(!empty($settings['payment_qris_image']))
+                                        <p class="text-[10px] text-[#786e60]">Format: PNG, JPG, JPEG, WEBP. Maks: 2MB. Kotak pratinjau otomatis menyesuaikan bentuk foto.</p>
+                                        @if(!empty($adminQrisPreviewUrl))
                                             <label class="flex items-center gap-1.5 text-[11px] text-rose-700 font-semibold cursor-pointer pt-1">
                                                 <input type="checkbox" name="remove_qris_image" value="1" class="rounded text-rose-600 border-rose-300">
                                                 <span>Hapus barcode QRIS saat ini</span>
@@ -311,7 +315,7 @@
                     </div>
                 </div>
 
-                <!-- Card 3: Lokasi & Radius Presensi Kehadiran Karyawan -->
+                <!-- Card 4: Lokasi & Radius Presensi Kehadiran Karyawan -->
                 <div class="bg-white rounded-2xl border border-[#e5dfd3] p-6 shadow-[0_4px_20px_-4px_rgba(38,32,23,0.05)] space-y-5">
                     <div class="flex items-center gap-3 pb-3 border-b border-[#f0ece1]">
                         <div class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center font-bold">
@@ -536,6 +540,22 @@
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         );
+    }
+
+    function previewQrisSettingFile(input) {
+        if (input.files && input.files[0]) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = document.getElementById('qrisPreviewImg');
+                const placeholder = document.getElementById('qrisPlaceholder');
+                if (placeholder) placeholder.classList.add('hidden');
+                if (img) {
+                    img.src = e.target.result;
+                    img.classList.remove('hidden');
+                }
+            };
+            reader.readAsDataURL(input.files[0]);
+        }
     }
 </script>
 @endpush

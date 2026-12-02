@@ -91,6 +91,11 @@
                             &check; Lunas
                         </span>
                         <span class="text-[10px] text-emerald-600 block mt-0.5">({{ $sale->payment?->methodLabel() ?? 'Lunas' }})</span>
+                    @elseif($sale->hasPaymentProof())
+                        <span class="inline-flex items-center gap-1 font-extrabold text-xs text-amber-700">
+                            &bull; Bukti Terkirim
+                        </span>
+                        <span class="text-[10px] text-amber-600 block mt-0.5">Menunggu Konfirmasi Kasir</span>
                     @elseif($sale->open_bill_id)
                         <span class="inline-flex items-center gap-1 font-extrabold text-xs text-emerald-800">
                             &bull; Open Bill Meja
@@ -100,10 +105,26 @@
                         <span class="inline-flex items-center gap-1 font-extrabold text-xs text-rose-700">
                             &bull; Belum Dibayar
                         </span>
-                        <span class="text-[10px] text-slate-500 block mt-0.5">Online atau Kasir</span>
+                        <span class="text-[10px] text-slate-500 block mt-0.5">Bayar di Kasir</span>
                     @endif
                 </div>
             </div>
+
+            @if($sale->hasPaymentProof())
+                <!-- Kartu Bukti Pembayaran yang Dikirim Pelanggan -->
+                <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex items-center justify-between text-left">
+                    <div class="flex items-center gap-3">
+                        <img src="{{ $sale->payment_proof_url }}" alt="Bukti Pembayaran" class="w-12 h-12 object-cover rounded-xl border border-amber-300 shrink-0 shadow-2xs">
+                        <div>
+                            <span class="text-xs font-bold text-amber-950 block">Bukti Pembayaran {{ $sale->payment?->methodLabel() ?? 'QRIS / Transfer' }}</span>
+                            <span class="text-[11px] text-amber-800">Telah diterima sistem &bull; Kasir sedang memverifikasi</span>
+                        </div>
+                    </div>
+                    <a href="{{ $sale->payment_proof_url }}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-amber-300 text-[11px] font-bold text-amber-900 shadow-2xs transition">
+                        Buka Foto
+                    </a>
+                </div>
+            @endif
 
             <!-- Rincian Item Pesanan -->
             <div class="pt-4 border-t border-slate-100 text-left space-y-2">
@@ -139,18 +160,49 @@
                     <span class="font-extrabold text-emerald-900 block mb-1">Tagihan Tergabung (Open Bill):</span>
                     Pesanan ini secara otomatis dimasukkan ke tagihan <strong>Open Bill Meja {{ $tableNumber }}</strong>. Anda dapat menikmati pesanan terlebih dahulu, dan melunasi seluruh tagihan sekaligus di kasir sebelum pulang.
                 </div>
+            @elseif($sale->hasPaymentProof() || in_array($sale->payment?->method, ['qris', 'transfer'], true))
+                {{-- Pesanan yang sudah dibayar via QRIS atau Transfer Bank tidak menampilkan QRIS/Midtrans maupun opsi bayar tunai di kasir --}}
             @else
-                <!-- Pilihan Pembayaran: Online Midtrans atau Kasir -->
+                <!-- Pilihan Pembayaran untuk Pesanan Bayar di Kasir: Gambar QRIS Toko & Info Tunai Kasir -->
+                @php
+                    $resolvedStatusQris = $qrisImage ?? ($storeQrisImage ?? null);
+                @endphp
                 <div class="space-y-3">
-                    @if($sale->snap_token)
-                        <button type="button" onclick="payNow()" id="btnPaySnap"
-                            class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white text-xs font-black shadow-lg shadow-amber-600/20 transition transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                            </svg>
-                            Bayar Sekarang via Midtrans (QRIS / E-Wallet)
-                        </button>
-                    @endif
+                    <div class="p-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50/40 space-y-3 text-center">
+                        <div class="flex items-center justify-between border-b border-emerald-200/70 pb-2 text-left">
+                            <div>
+                                <span class="text-[10px] uppercase font-bold text-slate-500 block">Alternatif Bayar Non-Tunai</span>
+                                <span class="text-xs font-extrabold text-slate-900">{{ $qrisName ?? $storeName }}</span>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-600 text-white shadow-2xs">QRIS Resmi</span>
+                        </div>
+
+                        @if(!empty($resolvedStatusQris))
+                            <div class="bg-white rounded-2xl p-3 border border-emerald-200 flex flex-col items-center space-y-2.5 shadow-2xs">
+                                <div class="inline-flex items-center justify-center p-1.5 bg-white border border-slate-200 rounded-2xl">
+                                    <img src="{{ $resolvedStatusQris }}" alt="QRIS {{ $storeName }}"
+                                        class="w-auto h-auto max-w-[240px] max-h-72 object-contain rounded-xl block">
+                                </div>
+                                <a href="{{ $resolvedStatusQris }}" download="QRIS-{{ \Illuminate\Support\Str::slug($storeName) }}.png"
+                                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition active:scale-95">
+                                    <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                    <span>Download QRIS</span>
+                                </a>
+                            </div>
+                        @else
+                            <div class="bg-white border border-dashed border-emerald-300 rounded-xl p-3 text-xs text-slate-600">
+                                Gambar QRIS toko belum diunggah oleh Admin.
+                            </div>
+                        @endif
+
+                        @if(!empty($qrisNotes))
+                            <p class="text-[11px] text-slate-600 leading-relaxed text-left bg-white/80 p-2.5 rounded-xl border border-emerald-200/60">
+                                <strong class="text-slate-800">Petunjuk QRIS:</strong> {{ $qrisNotes }}
+                            </p>
+                        @endif
+                    </div>
 
                     <div class="bg-amber-50 p-4 rounded-2xl text-xs text-amber-900 text-left leading-relaxed border border-amber-200/60">
                         <span class="font-bold block mb-0.5">Opsi Bayar Tunai di Kasir:</span>

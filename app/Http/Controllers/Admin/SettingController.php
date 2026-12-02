@@ -35,9 +35,21 @@ class SettingController extends Controller
             'online_welcome_title' => ['required', 'string', 'max:200'],
             'online_welcome_description' => ['required', 'string', 'max:1000'],
             'attendance_max_distance' => ['required', 'numeric', 'min:1', 'max:5000'],
+            'attendance_office_name' => ['nullable', 'string', 'max:150'],
+            'attendance_office_latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'attendance_office_longitude' => ['nullable', 'numeric', 'between:-180,180'],
             'order_notification_whatsapp' => ['nullable', 'string', 'max:30'],
             'app_logo' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,svg', 'max:2048'],
             'remove_logo' => ['nullable', 'boolean'],
+            'qris_image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,svg', 'max:2048'],
+            'payment_qris_image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,svg', 'max:2048'],
+            'remove_qris_image' => ['nullable', 'boolean'],
+            'payment_qris_name' => ['nullable', 'string', 'max:150'],
+            'payment_qris_notes' => ['nullable', 'string', 'max:1000'],
+            'payment_bank_name' => ['nullable', 'string', 'max:100'],
+            'payment_bank_account_number' => ['nullable', 'string', 'max:100'],
+            'payment_bank_account_holder' => ['nullable', 'string', 'max:150'],
+            'payment_bank_notes' => ['nullable', 'string', 'max:1000'],
         ], [
             'store_name.required' => 'Nama toko wajib diisi.',
             'store_phone.required' => 'Nomor kontak telepon / WhatsApp toko wajib diisi.',
@@ -48,8 +60,16 @@ class SettingController extends Controller
             'attendance_max_distance.required' => 'Maksimal jarak radius absensi wajib diisi.',
             'attendance_max_distance.numeric' => 'Maksimal jarak radius absensi harus berupa angka.',
             'attendance_max_distance.min' => 'Maksimal jarak radius absensi minimal 1 meter.',
+            'attendance_office_latitude.numeric' => 'Titik koordinat Latitude kantor harus berupa angka desimal.',
+            'attendance_office_latitude.between' => 'Titik koordinat Latitude harus berada di antara -90 dan 90.',
+            'attendance_office_longitude.numeric' => 'Titik koordinat Longitude kantor harus berupa angka desimal.',
+            'attendance_office_longitude.between' => 'Titik koordinat Longitude harus berada di antara -180 dan 180.',
             'app_logo.image' => 'File logo harus berupa gambar yang valid (PNG, JPG, WEBP, SVG).',
             'app_logo.max' => 'Ukuran file logo maksimal 2 MB.',
+            'qris_image.image' => 'File QRIS harus berupa gambar yang valid (PNG, JPG, WEBP, SVG).',
+            'qris_image.max' => 'Ukuran file QRIS maksimal 2 MB.',
+            'payment_qris_image.image' => 'File QRIS harus berupa gambar yang valid (PNG, JPG, WEBP, SVG).',
+            'payment_qris_image.max' => 'Ukuran file QRIS maksimal 2 MB.',
         ]);
 
         // Simpan setting berbasis teks
@@ -61,7 +81,30 @@ class SettingController extends Controller
         Setting::set('online_welcome_title', $validated['online_welcome_title'], 'text', 'online_order');
         Setting::set('online_welcome_description', $validated['online_welcome_description'], 'textarea', 'online_order');
         Setting::set('attendance_max_distance', (string) $validated['attendance_max_distance'], 'number', 'attendance');
+        if (array_key_exists('attendance_office_name', $validated)) {
+            Setting::set('attendance_office_name', $validated['attendance_office_name'] ?? '', 'text', 'attendance');
+        }
+        if (array_key_exists('attendance_office_latitude', $validated) && $validated['attendance_office_latitude'] !== null) {
+            Setting::set('attendance_office_latitude', (string) $validated['attendance_office_latitude'], 'text', 'attendance');
+        }
+        if (array_key_exists('attendance_office_longitude', $validated) && $validated['attendance_office_longitude'] !== null) {
+            Setting::set('attendance_office_longitude', (string) $validated['attendance_office_longitude'], 'text', 'attendance');
+        }
         Setting::set('order_notification_whatsapp', $validated['order_notification_whatsapp'] ?? '', 'text', 'online_order');
+
+        // Simpan pengaturan metode pembayaran QRIS & Transfer Bank
+        foreach ([
+            'payment_qris_name' => 'text',
+            'payment_qris_notes' => 'textarea',
+            'payment_bank_name' => 'text',
+            'payment_bank_account_number' => 'text',
+            'payment_bank_account_holder' => 'text',
+            'payment_bank_notes' => 'textarea',
+        ] as $key => $type) {
+            if (array_key_exists($key, $validated)) {
+                Setting::set($key, $validated[$key] ?? '', $type, 'payment');
+            }
+        }
 
         // Kelola file logo toko: hapus logo lama jika diminta atau jika mengunggah file baru
         if ($request->boolean('remove_logo')) {
@@ -88,6 +131,28 @@ class SettingController extends Controller
             } catch (\Throwable $e) {
                 // Abaikan jika permission tidak mengizinkan copy langsung
             }
+        }
+
+        // Kelola file gambar QRIS toko (mendukung kedua key: payment_qris_image & qris_image)
+        if ($request->boolean('remove_qris_image')) {
+            foreach (['payment_qris_image', 'qris_image'] as $qrisKey) {
+                $oldQris = Setting::get($qrisKey);
+                if ($oldQris && Storage::disk('public')->exists($oldQris)) {
+                    Storage::disk('public')->delete($oldQris);
+                }
+                Setting::set($qrisKey, null, 'image', 'payment');
+            }
+        } elseif ($request->hasFile('payment_qris_image') || $request->hasFile('qris_image')) {
+            $uploadedQrisFile = $request->file('payment_qris_image') ?: $request->file('qris_image');
+            foreach (['payment_qris_image', 'qris_image'] as $qrisKey) {
+                $oldQris = Setting::get($qrisKey);
+                if ($oldQris && Storage::disk('public')->exists($oldQris)) {
+                    Storage::disk('public')->delete($oldQris);
+                }
+            }
+            $qrisPath = $uploadedQrisFile->store('settings', 'public');
+            Setting::set('payment_qris_image', $qrisPath, 'image', 'payment');
+            Setting::set('qris_image', $qrisPath, 'image', 'payment');
         }
 
         return redirect()->route('admin.settings.index')->with('success', 'Pengaturan toko dan pesan online berhasil disimpan.');

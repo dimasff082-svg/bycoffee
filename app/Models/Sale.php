@@ -25,8 +25,8 @@ class Sale extends Model
         'status',
         'order_status',
         'payment_status',
-        'payment_proof',
         'snap_token',
+        'payment_proof',
         'open_bill_id',
         'confirmed_by',
         'confirmed_at',
@@ -142,13 +142,21 @@ class Sale extends Model
         };
     }
 
-    public function getPaymentProofUrlAttribute(): ?string
+    /**
+     * Mengambil URL publik foto bukti pembayaran pelanggan jika tersedia.
+     */
+    public function paymentProofUrl(): ?string
     {
-        if (! empty($this->payment_proof)) {
-            return asset('storage/'.$this->payment_proof);
+        if (empty($this->payment_proof)) {
+            return null;
         }
 
-        return null;
+        return '/storage/'.ltrim(str_replace('\\', '/', $this->payment_proof), '/');
+    }
+
+    public function getPaymentProofUrlAttribute(): ?string
+    {
+        return $this->paymentProofUrl();
     }
 
     public function hasPaymentProof(): bool
